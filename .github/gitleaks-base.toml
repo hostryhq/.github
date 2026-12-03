@@ -1,0 +1,74 @@
+# Hostry org-shared gitleaks config, used by .github/workflows/gitleaks.yml for every repo.
+# Extends the default ruleset (no rule is disabled). Each allowlist below is limited to named
+# paths AND a line pattern (condition = AND) and to named rules, and covers only material that was
+# verified to be non-secret: conformance/test vectors with synthetic data, spec examples, and git
+# commit SHAs in generated files. Add an entry only after verifying the value is not a real secret.
+title = "hostry gitleaks base"
+
+[extend]
+useDefault = true
+
+# 1. Event schema examples: the idempotency "key:" example is a synthetic UUID (0190a1b2-... or UUIDv5).
+[[allowlists]]
+description = "api-specs event examples: synthetic UUID idempotency key"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^events/[a-z_]+/[a-z_.]+\.v1\.yaml$''']
+regexTarget = "line"
+regexes = ['''^\s*key: [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\s*$''']
+
+# 2. Git commit SHAs (40 hex) recorded by code generators; a commit id is public, not a credential.
+[[allowlists]]
+description = "generated files record the api-specs commit SHA"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''(^|/)internal/gen/SPEC_VERSION$''', '''(^|/)api/policy_gen\.go$''', '''_gen\.go$''']
+regexTarget = "line"
+regexes = ['''(api-specs commit: |APISpecsCommit\s*=\s*")[0-9a-f]{40}"?\s*$''']
+
+# 3. Sync conformance vectors (api-specs source, client-core and service copies): proof_key is the
+#    byte sequence 00 01 02 ..; LAN session token cases are an arithmetic byte sequence. Test data only.
+[[allowlists]]
+description = "conformance vectors: sequential-byte proof_key and LAN session token cases"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = [
+  '''^sync/conformance/v1\.json$''',
+  '''^src/sync/testkit/vectors-v1\.json$''',
+  '''^service/testdata/conformance-approval-proof\.v1\.json$''',
+]
+regexTarget = "line"
+regexes = ['''^\s*"(proof_key|token)": "[A-Za-z0-9_=-]{30,50}",?\s*$''']
+
+# 4. OpenAPI example response: same sequential-byte LAN session token as in the vectors.
+[[allowlists]]
+description = "OpenAPI LanSession example token (sequential bytes)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^openapi/sync/v1/openapi\.yaml$''']
+regexTarget = "line"
+regexes = ['''^\s*token: [A-Za-z0-9_-]{43}\s*$''']
+
+# 5. Example/test JWS values: signed with throwaway example keys, issuer *.invalid, already expired,
+#    documented as "an example, never a credential" in the vector files.
+[[allowlists]]
+description = "test/example JWS in vendor-grant and sync conformance vectors and the vendor.yaml example"
+targetRules = ["jwt"]
+condition = "AND"
+paths = [
+  '''^sync/conformance/v1\.json$''',
+  '''^src/sync/testkit/vectors-v1\.json$''',
+  '''(^|/)vendor-grant\.vectors\.v1\.json$''',
+  '''^common/vendor\.yaml$''',
+]
+regexTarget = "line"
+regexes = ['''eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+''']
+
+# 6. GSTIN validator test inputs: the published sample GSTIN and deliberate corruptions of it.
+[[allowlists]]
+description = "gstin_test.go sample GSTINs (public format example, not a key)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^internal/gstin/gstin_test\.go$''']
+regexTarget = "line"
+regexes = ['''(?i)"\s*[0-9]{2}[a-z]{5}[0-9]{4}[a-z][0-9a-z]z[0-9a-z]*\s*"''']
