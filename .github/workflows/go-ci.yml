@@ -20,6 +20,13 @@ on:
           read the contract of record from a checkout (contract suites, generated-table checks).
         type: string
         default: ''
+      govulncheck-version:
+        description: >-
+          govulncheck version (pinned). Installed with go install <module>@<version>, so the module
+          proxy and the Go checksum database (sum.golang.org) verify the source, the Go-ecosystem
+          equivalent of the sha256 check used for gitleaks (govulncheck publishes no binaries).
+        type: string
+        default: v1.10.0
       build-target:
         description: Package pattern passed to go build
         type: string
@@ -83,3 +90,54 @@ jobs:
         run: go test -race -count=1 ./...
       - name: go build
         run: go build ${{ inputs.build-target }}
+      # Dependency vulnerability gate (P2-M9). Policy, in docs/dependency-scanning.md:
+      #   FAIL   a vulnerability whose vulnerable symbol is reachable from our code (govulncheck
+      #          call graph) AND that has a fixed version.
+      #   REPORT everything else (imported or required but not called, or no fix yet): warning
+      #          annotation plus the job summary, never a failure.
+      - name: govulncheck (fail on reachable and fixable, report the rest)
+        env:
+          GOVULNCHECK_VERSION: ${{ inputs.govulncheck-version }}
+        run: |
+          set -euo pipefail
+          GOBIN="$RUNNER_TEMP/bin" go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
+          # -format json always exits 0, so the policy below decides the result.
+          "$RUNNER_TEMP/bin/govulncheck" -format json ./... > "$RUNNER_TEMP/govulncheck.json"
+          python3 - "$RUNNER_TEMP/govulncheck.json" <<'PY'
+          import json, os, sys
+          dec = json.JSONDecoder()
+          s = open(sys.argv[1]).read()
+          i, osv, best = 0, {}, {}
+          rank = {"module": 0, "package": 1, "reachable": 2}
+          while i < len(s):
+              while i < len(s) and s[i].isspace():
+                  i += 1
+              if i >= len(s):
+                  break
+              o, i = dec.raw_decode(s, i)
+              if "osv" in o:
+                  osv[o["osv"]["id"]] = o["osv"].get("summary", "")
+              f = o.get("finding")
+              if f:
+                  t = f["trace"][0]
+                  lvl = "reachable" if t.get("function") else ("package" if t.get("package") else "module")
+                  key = (f["osv"], t["module"])
+                  cur = best.get(key)
+                  if cur is None or rank[lvl] > rank[cur[0]]:
+                      best[key] = (lvl, t.get("version", ""), f.get("fixed_version", ""))
+          fail, rows = [], []
+          for (vid, mod), (lvl, ver, fix) in sorted(best.items()):
+              rows.append(f"| {vid} | {mod} | {ver} | {fix or 'none'} | {lvl} | {osv.get(vid, '')} |")
+              if lvl == "reachable" and fix:
+                  fail.append(f"{vid} {mod}@{ver} -> {fix}")
+              else:
+                  print(f"::warning title=govulncheck (report only)::{vid} {mod}@{ver} fixed in {fix or 'none'} ({lvl})")
+          out = ["### govulncheck", "", f"{len(fail)} blocking, {len(rows) - len(fail)} report-only.", ""]
+          if rows:
+              out += ["| ID | Module | Version | Fixed in | Level | Summary |", "|---|---|---|---|---|---|"] + rows
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as fh:
+              fh.write("\n".join(out) + "\n")
+          for x in fail:
+              print(f"::error title=govulncheck::reachable vulnerability with a fix: {x}")
+          sys.exit(1 if fail else 0)
+          PY
