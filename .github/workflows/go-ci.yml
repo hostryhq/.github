@@ -13,6 +13,13 @@ on:
         description: golangci-lint version (pinned)
         type: string
         default: v2.15.0
+      api-specs-ref:
+        description: >-
+          Optional api-specs commit. When set, the public hostryhq/api-specs repository is cloned at this
+          commit next to the service checkout (../api-specs) and API_SPECS_DIR points at it, for tests that
+          read the contract of record from a checkout (contract suites, generated-table checks).
+        type: string
+        default: ''
       build-target:
         description: Package pattern passed to go build
         type: string
@@ -49,6 +56,18 @@ jobs:
         if: env.PRIVATE_MODULES_TOKEN != ''
         run: |
           git config --global url."https://x-access-token:${PRIVATE_MODULES_TOKEN}@github.com/hostryhq/".insteadOf "https://github.com/hostryhq/"
+      - name: Check out api-specs (only when api-specs-ref is set)
+        if: inputs.api-specs-ref != ''
+        env:
+          API_SPECS_REF: ${{ inputs.api-specs-ref }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          dest="$(dirname "$GITHUB_WORKSPACE")/api-specs"
+          git init -q "$dest"
+          git -C "$dest" fetch -q --depth 1 https://github.com/hostryhq/api-specs.git "$API_SPECS_REF"
+          git -C "$dest" checkout -q FETCH_HEAD
+          echo "API_SPECS_DIR=$dest" >> "$GITHUB_ENV"
       - name: Verify go.mod is tidy
         run: |
           go mod tidy
