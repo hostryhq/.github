@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   ts:
-    uses: hostryhq/.github/.github/workflows/ts-ci.yml@main
+    uses: hostryhq/.github/.github/workflows/ts-ci.yml@main # TEMPLATE: replace @main with a release commit SHA, see docs/dependency-scanning.md
     with:
       package-manager: pnpm # or npm, per client-app-standard
       # Only if package.json uses link:../<name>. Public hostryhq repos, built before install.
@@ -25,7 +25,7 @@ jobs:
       #   client-core
 
   gitleaks:
-    uses: hostryhq/.github/.github/workflows/gitleaks.yml@main
+    uses: hostryhq/.github/.github/workflows/gitleaks.yml@main # TEMPLATE: replace @main with a release commit SHA, see docs/dependency-scanning.md
 
   # Single status check for the ruleset: "ci / required".
   required:

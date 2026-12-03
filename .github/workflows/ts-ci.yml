@@ -27,6 +27,14 @@ on:
       build-script:
         type: string
         default: build
+      osv-scanner-version:
+        description: osv-scanner version (pinned; the checksum below must match this version)
+        type: string
+        default: "2.7.1"
+      osv-scanner-sha256:
+        description: sha256 of osv-scanner_linux_amd64 for the pinned version
+        type: string
+        default: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
       sibling-repos:
         description: >-
           Optional whitespace-separated list of PUBLIC hostryhq repos to check out next to
@@ -126,3 +134,67 @@ jobs:
           S: ${{ inputs.build-script }}
         run: |
           if [ "$PM" = pnpm ]; then pnpm run --if-present "$S"; else npm run --if-present "$S"; fi
+      # Dependency vulnerability gate (P2-M9). Policy, in docs/dependency-scanning.md:
+      #   FAIL   a vulnerability with a fixed version, CVSS >= 7.0 (High or Critical), in a package
+      #          that is in the production dependency tree (not devDependencies only).
+      #   REPORT everything else (dev-only, below High, no fix yet): warning annotation plus the
+      #          job summary, never a failure. osv-scanner has no call-graph analysis for npm.
+      - name: osv-scanner (fail on fixable High or Critical in production deps, report the rest)
+        env:
+          V: ${{ inputs.osv-scanner-version }}
+          SHA: ${{ inputs.osv-scanner-sha256 }}
+          LOCK: ${{ inputs.package-manager == 'pnpm' && 'pnpm-lock.yaml' || 'package-lock.json' }}
+        run: |
+          set -euo pipefail
+          f="$RUNNER_TEMP/osv-scanner"
+          curl -fsSL -o "$f" "https://github.com/google/osv-scanner/releases/download/v${V}/osv-scanner_linux_amd64"
+          echo "${SHA}  $f" | sha256sum -c -
+          chmod +x "$f"
+          rc=0
+          "$f" scan source --lockfile "$LOCK" --format json --output-file "$RUNNER_TEMP/osv.json" >/dev/null 2>"$RUNNER_TEMP/osv.err" || rc=$?
+          if [ "$rc" -gt 1 ]; then cat "$RUNNER_TEMP/osv.err" >&2; echo "osv-scanner failed (exit $rc)" >&2; exit 1; fi
+          if [ "$PM" = pnpm ]; then pnpm ls --prod --depth Infinity --json > "$RUNNER_TEMP/prod.json"; else npm ls --omit=dev --all --json > "$RUNNER_TEMP/prod.json" || true; fi
+          python3 - "$RUNNER_TEMP/osv.json" "$RUNNER_TEMP/prod.json" <<'PY'
+          import json, os, sys
+          osv = json.load(open(sys.argv[1]))
+          tree = json.load(open(sys.argv[2]))
+          prod = set()
+          def walk(deps):
+              for name, d in (deps or {}).items():
+                  prod.add(name)
+                  walk(d.get("dependencies"))
+          for root in (tree if isinstance(tree, list) else [tree]):
+              walk(root.get("dependencies"))
+          fail, rows = [], []
+          for res in osv.get("results", []):
+              for pkg in res.get("packages", []):
+                  name, ver = pkg["package"]["name"], pkg["package"]["version"]
+                  vulns = {v["id"]: v for v in pkg.get("vulnerabilities", [])}
+                  for g in pkg.get("groups", []):
+                      try:
+                          score = float(g.get("max_severity") or 0)
+                      except ValueError:
+                          score = 0.0
+                      fixes = set()
+                      for vid in g["ids"]:
+                          for a in vulns.get(vid, {}).get("affected", []):
+                              if a.get("package", {}).get("name") != name:
+                                  continue
+                              for r in a.get("ranges", []):
+                                  fixes.update(e["fixed"] for e in r.get("events", []) if "fixed" in e)
+                      is_prod = name in prod
+                      fix = ", ".join(sorted(fixes))
+                      rows.append(f"| {g['ids'][0]} | {name} | {ver} | {fix or 'none'} | {score} | {'prod' if is_prod else 'dev only'} |")
+                      if is_prod and fixes and score >= 7.0:
+                          fail.append(f"{g['ids'][0]} {name}@{ver} -> {fix} (CVSS {score})")
+                      else:
+                          print(f"::warning title=osv-scanner (report only)::{g['ids'][0]} {name}@{ver} fixed in {fix or 'none'}, CVSS {score}, {'prod' if is_prod else 'dev only'}")
+          out = ["### osv-scanner", "", f"{len(fail)} blocking, {len(rows) - len(fail)} report-only.", ""]
+          if rows:
+              out += ["| ID | Package | Version | Fixed in | CVSS | Scope |", "|---|---|---|---|---|---|"] + rows
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as fh:
+              fh.write("\n".join(out) + "\n")
+          for x in fail:
+              print(f"::error title=osv-scanner::fixable High or Critical in production dependencies: {x}")
+          sys.exit(1 if fail else 0)
+          PY
