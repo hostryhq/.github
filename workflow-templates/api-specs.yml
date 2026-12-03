@@ -16,10 +16,10 @@ permissions:
 
 jobs:
   openapi:
-    uses: hostryhq/.github/.github/workflows/openapi-ci.yml@main
+    uses: hostryhq/.github/.github/workflows/openapi-ci.yml@main # TEMPLATE: replace @main with a release commit SHA, see docs/dependency-scanning.md
 
   gitleaks:
-    uses: hostryhq/.github/.github/workflows/gitleaks.yml@main
+    uses: hostryhq/.github/.github/workflows/gitleaks.yml@main # TEMPLATE: replace @main with a release commit SHA, see docs/dependency-scanning.md
 
   # Single status check for the ruleset: "ci / required".
   required:

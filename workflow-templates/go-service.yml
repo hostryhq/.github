@@ -17,13 +17,13 @@ permissions:
 
 jobs:
   go:
-    uses: hostryhq/.github/.github/workflows/go-ci.yml@main
+    uses: hostryhq/.github/.github/workflows/go-ci.yml@main # TEMPLATE: replace @main with a release commit SHA, see docs/dependency-scanning.md
     # Only needed when this repo imports private hostryhq modules (go-common, go-auth):
     # secrets:
     #   private-modules-token: ${{ secrets.GO_PRIVATE_MODULES_TOKEN }}
 
   gitleaks:
-    uses: hostryhq/.github/.github/workflows/gitleaks.yml@main
+    uses: hostryhq/.github/.github/workflows/gitleaks.yml@main # TEMPLATE: replace @main with a release commit SHA, see docs/dependency-scanning.md
 
   # Single status check for the ruleset: "ci / required".
   required:
