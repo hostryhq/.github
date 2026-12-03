@@ -16,7 +16,7 @@ Both are steps in the existing job, not new jobs, to save runner start-up on the
 
 **Go (`govulncheck`).** Fail only when both hold:
 1. the vulnerable symbol is reachable from our code (a finding with a call trace, not merely an imported package or a required module), and
-2. a fixed version exists (includes the Go standard library: the fix is a newer Go patch release, and `setup-go` reads the `go` line of `go.mod`, which resolves to the latest patch of that minor).
+2. a fixed version exists (includes the Go standard library: the fix is a newer Go patch release, and `setup-go` reads the `go` line of `go.mod`, CI builds with the newest patch of that minor, see go-ci.yml).
 
 Everything else (module required but not imported, package imported but symbol not called, no fix yet) is report-only: a `warning` annotation and a table in the job summary.
 

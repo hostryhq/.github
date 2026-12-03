@@ -55,9 +55,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Build and scan with the newest patch release of the go.mod minor (go 1.27.1 -> 1.27.x), so a
+      # Go standard-library fix never needs a go.mod edit. go.mod stays the minimum version.
+      - name: Resolve Go minor version from go.mod
+        id: gover
+        run: |
+          v="$(sed -n 's/^go \([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' go.mod | head -n1)"
+          [ -n "$v" ] || { echo "no go directive in go.mod" >&2; exit 1; }
+          echo "v=$v" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: ${{ inputs.working-directory }}/go.mod
+          go-version: ${{ steps.gover.outputs.v }}
+          check-latest: true
           cache-dependency-path: ${{ inputs.working-directory }}/go.sum
       - name: Allow private hostryhq modules (only when token supplied)
         if: env.PRIVATE_MODULES_TOKEN != ''
