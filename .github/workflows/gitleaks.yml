@@ -8,6 +8,10 @@ on:
       gitleaks-version:
         type: string
         default: "8.30.1"
+      config-ref:
+        description: ref of hostryhq/.github that holds the shared .github/gitleaks-base.toml
+        type: string
+        default: main
       gitleaks-sha256:
         description: sha256 of gitleaks_<version>_linux_x64.tar.gz
         type: string
@@ -25,6 +29,15 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # Org-shared base config (default rules plus tightly scoped, commented allowlists).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: hostryhq/.github
+          ref: ${{ inputs.config-ref }}
+          path: .org-gitleaks
+          persist-credentials: false
+          sparse-checkout: .github/gitleaks-base.toml
+          sparse-checkout-cone-mode: false
       - name: Install gitleaks (checksum verified)
         env:
           V: ${{ inputs.gitleaks-version }}
@@ -36,6 +49,10 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP" gitleaks
       - name: Scan history (secret values redacted in output)
         run: |
-          cfg=()
-          if [ -f .gitleaks.toml ]; then cfg=(--config .gitleaks.toml); fi
-          "$RUNNER_TEMP/gitleaks" git --redact --verbose "${cfg[@]}" .
+          # A repo-level .gitleaks.toml replaces the base; it must extend it explicitly with
+          #   [extend]
+          #   path = ".org-gitleaks/.github/gitleaks-base.toml"
+          # and add only path+pattern allowlists with a comment saying why.
+          cfg=.org-gitleaks/.github/gitleaks-base.toml
+          if [ -f .gitleaks.toml ]; then cfg=.gitleaks.toml; fi
+          "$RUNNER_TEMP/gitleaks" git --redact --verbose --config "$cfg" .

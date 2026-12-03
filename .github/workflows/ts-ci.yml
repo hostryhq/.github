@@ -57,16 +57,31 @@ jobs:
       - name: Check package manager input
         run: |
           case "$PM" in pnpm|npm) ;; *) echo "package-manager must be pnpm or npm" >&2; exit 1;; esac
+      # actions/setup-node rejects "." and ".." segments in cache-dependency-path, so build a
+      # normalised relative path here instead of concatenating "app/" + "." + "/pnpm-lock.yaml".
+      - name: Resolve package and lockfile paths
+        id: paths
+        env:
+          WD: ${{ inputs.working-directory }}
+          SIBLINGS: ${{ inputs.sibling-repos }}
+          LOCK: ${{ inputs.package-manager == 'pnpm' && 'pnpm-lock.yaml' || 'package-lock.json' }}
+        run: |
+          case "$WD" in /*|*..*) echo "working-directory must be relative and without .." >&2; exit 1;; esac
+          dir="${WD#./}"; dir="${dir%/}"
+          [ "$dir" = "." ] && dir=""
+          [ -n "$SIBLINGS" ] && dir="app${dir:+/$dir}"
+          echo "package-json=${dir:+$dir/}package.json" >> "$GITHUB_OUTPUT"
+          echo "lockfile=${dir:+$dir/}$LOCK" >> "$GITHUB_OUTPUT"
       # pnpm version comes from the "packageManager" field in package.json.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: inputs.package-manager == 'pnpm'
         with:
-          package_json_file: ${{ inputs.sibling-repos != '' && 'app/' || '' }}${{ inputs.working-directory }}/package.json
+          package_json_file: ${{ steps.paths.outputs.package-json }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ inputs.node-version }}
           cache: ${{ inputs.package-manager }}
-          cache-dependency-path: ${{ inputs.sibling-repos != '' && 'app/' || '' }}${{ inputs.working-directory }}/${{ inputs.package-manager == 'pnpm' && 'pnpm-lock.yaml' || 'package-lock.json' }}
+          cache-dependency-path: ${{ steps.paths.outputs.lockfile }}
       - name: Build sibling repos
         if: inputs.sibling-repos != ''
         working-directory: ${{ github.workspace }}
